@@ -10,4 +10,6 @@ herbie-data
 xarray
 cfgrib
 eccodes
+pillow
+ipython
 netcdf4
