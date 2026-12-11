@@ -36,7 +36,7 @@ Create and activate the conda environment:
 
 ```bash
 conda env create -f environment.yml
-conda activate weather-analysis-and-forecasting
+conda activate weather-analysis-and-forecasting-env
 ```
 
 Launch Jupyter Lab:

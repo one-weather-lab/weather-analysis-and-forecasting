@@ -17,4 +17,7 @@ dependencies:
   - xarray
   - cfgrib
   - eccodes
+  - pillow
+  - certifi
+  - ipython
   - netcdf4
