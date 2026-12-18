@@ -4,8 +4,8 @@ Script Name: wyoming_raob.py
 Purpose: Radiosonde data acquisition from the University of Wyoming database.
 
 Author(s): Christos Giannaros, One Weather Lab, University of Ioannina <chris.giannaros@uoi.gr>
-Last updated: 2026-04-15
-Version: 1.2.0
+Last updated: 2026-12-18
+Version: 1.2.1
 License: MIT
 
 Notes:
@@ -285,12 +285,12 @@ def fetch_latest_sounding(
         )
 
     url = _build_wyoming_url(station_id, sounding_dt)
-    resp = requests.get(url, timeout=15)
-    resp.raise_for_status()
     try:
+        resp = requests.get(url, timeout=15)
+        resp.raise_for_status()
         df = _parse_wyoming_text(resp.text)
-    except ValueError as exc:
-        if "Can't get" not in str(exc):
+    except (requests.exceptions.RequestException, ValueError) as exc:
+        if isinstance(exc, ValueError) and "Can't get" not in str(exc):
             raise
         # Primary has no data — try the WSGI/BUFR fallback
         url = _build_wsgi_url(station_id, sounding_dt)
