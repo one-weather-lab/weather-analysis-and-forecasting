@@ -4,8 +4,8 @@ Script Name: wyoming_raob.py
 Purpose: Radiosonde data acquisition from the University of Wyoming database.
 
 Author(s): Christos Giannaros, One Weather Lab, University of Ioannina <chris.giannaros@uoi.gr>
-Last updated: 2026-04-15
-Version: 1.2.0
+Last updated: 2026-12-23
+Version: 1.2.1
 License: MIT
 
 Notes:
@@ -244,6 +244,25 @@ def _parse_wyoming_text(response_text: str) -> pd.DataFrame:
     return df
 
 
+def _is_missing_sounding(exc: Exception) -> bool:
+    """
+    Check whether a request or parse error reports a missing sounding.
+
+    Parameters
+    ----------
+    exc : Exception
+        Error raised by the request, the HTTP status check or the parser.
+
+    Returns
+    -------
+    bool
+        ``True`` for HTTP 400 or 404, or a ``"Can't get"`` response.
+    """
+    if isinstance(exc, requests.exceptions.HTTPError):
+        return exc.response.status_code in (400, 404)
+    return "Can't get" in str(exc)
+
+
 # [Core fetch]
 
 
@@ -259,6 +278,9 @@ def fetch_latest_sounding(
     - UTC hour >= 6 and < 18  -> today 00 UTC
     - UTC hour >= 18          -> today 12 UTC
     - UTC hour < 6            -> yesterday 12 UTC
+
+    If neither endpoint has that sounding, the one 12 hours earlier is
+    returned.
 
     Parameters
     ----------
@@ -284,19 +306,36 @@ def fetch_latest_sounding(
             hour=12, minute=0, second=0, microsecond=0
         )
 
-    url = _build_wyoming_url(station_id, sounding_dt)
-    resp = requests.get(url, timeout=15)
-    resp.raise_for_status()
-    try:
-        df = _parse_wyoming_text(resp.text)
-    except ValueError as exc:
-        if "Can't get" not in str(exc):
-            raise
-        # Primary has no data — try the WSGI/BUFR fallback
-        url = _build_wsgi_url(station_id, sounding_dt)
-        resp = requests.get(url, timeout=15)
-        resp.raise_for_status()
-        df = _parse_wyoming_text(resp.text)
+    latest_dt = sounding_dt
+    for sounding_dt in (latest_dt, latest_dt - timedelta(hours=12)):
+        url = _build_wyoming_url(station_id, sounding_dt)
+        try:
+            resp = requests.get(url, timeout=15)
+            resp.raise_for_status()
+            df = _parse_wyoming_text(resp.text)
+        except (requests.exceptions.RequestException, ValueError) as exc:
+            if isinstance(exc, ValueError) and "Can't get" not in str(exc):
+                raise
+            # Primary has no data — try the WSGI/BUFR fallback
+            url = _build_wsgi_url(station_id, sounding_dt)
+            resp = requests.get(url, timeout=60)
+            try:
+                resp.raise_for_status()
+                df = _parse_wyoming_text(resp.text)
+            except (requests.exceptions.HTTPError, ValueError) as wsgi_exc:
+                if not (
+                    _is_missing_sounding(exc)
+                    and _is_missing_sounding(wsgi_exc)
+                ):
+                    raise
+                if sounding_dt != latest_dt:
+                    raise ValueError(
+                        f"No sounding data returned for station {station_id} "
+                        f"at {latest_dt.strftime('%Y-%m-%d %H:%M')} UTC or "
+                        f"{sounding_dt.strftime('%Y-%m-%d %H:%M')} UTC."
+                    ) from wsgi_exc
+                continue
+        break
 
     if df.empty:
         raise ValueError(
