@@ -244,6 +244,25 @@ def _parse_wyoming_text(response_text: str) -> pd.DataFrame:
     return df
 
 
+def _is_missing_sounding(exc: Exception) -> bool:
+    """
+    Check whether a request or parse error reports a missing sounding.
+
+    Parameters
+    ----------
+    exc : Exception
+        Error raised by the request, the HTTP status check or the parser.
+
+    Returns
+    -------
+    bool
+        ``True`` for HTTP 400 or 404, or a ``"Can't get"`` response.
+    """
+    if isinstance(exc, requests.exceptions.HTTPError):
+        return exc.response.status_code in (400, 404)
+    return "Can't get" in str(exc)
+
+
 # [Core fetch]
 
 
@@ -303,11 +322,18 @@ def fetch_latest_sounding(
             try:
                 resp.raise_for_status()
                 df = _parse_wyoming_text(resp.text)
-            except (requests.exceptions.HTTPError, ValueError):
-                # A server error is not a missing sounding
-                no_sounding = resp.status_code in (200, 400, 404)
-                if not no_sounding or sounding_dt != latest_dt:
+            except (requests.exceptions.HTTPError, ValueError) as wsgi_exc:
+                if not (
+                    _is_missing_sounding(exc)
+                    and _is_missing_sounding(wsgi_exc)
+                ):
                     raise
+                if sounding_dt != latest_dt:
+                    raise ValueError(
+                        f"No sounding data returned for station {station_id} "
+                        f"at {latest_dt.strftime('%Y-%m-%d %H:%M')} UTC or "
+                        f"{sounding_dt.strftime('%Y-%m-%d %H:%M')} UTC."
+                    ) from wsgi_exc
                 continue
         break
 
