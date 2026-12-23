@@ -4,7 +4,7 @@ Script Name: wyoming_raob.py
 Purpose: Radiosonde data acquisition from the University of Wyoming database.
 
 Author(s): Christos Giannaros, One Weather Lab, University of Ioannina <chris.giannaros@uoi.gr>
-Last updated: 2026-12-18
+Last updated: 2026-12-23
 Version: 1.2.1
 License: MIT
 
@@ -260,6 +260,9 @@ def fetch_latest_sounding(
     - UTC hour >= 18          -> today 12 UTC
     - UTC hour < 6            -> yesterday 12 UTC
 
+    If neither endpoint has that sounding, the one 12 hours earlier is
+    returned.
+
     Parameters
     ----------
     station_id : str
@@ -284,19 +287,29 @@ def fetch_latest_sounding(
             hour=12, minute=0, second=0, microsecond=0
         )
 
-    url = _build_wyoming_url(station_id, sounding_dt)
-    try:
-        resp = requests.get(url, timeout=15)
-        resp.raise_for_status()
-        df = _parse_wyoming_text(resp.text)
-    except (requests.exceptions.RequestException, ValueError) as exc:
-        if isinstance(exc, ValueError) and "Can't get" not in str(exc):
-            raise
-        # Primary has no data — try the WSGI/BUFR fallback
-        url = _build_wsgi_url(station_id, sounding_dt)
-        resp = requests.get(url, timeout=15)
-        resp.raise_for_status()
-        df = _parse_wyoming_text(resp.text)
+    latest_dt = sounding_dt
+    for sounding_dt in (latest_dt, latest_dt - timedelta(hours=12)):
+        url = _build_wyoming_url(station_id, sounding_dt)
+        try:
+            resp = requests.get(url, timeout=15)
+            resp.raise_for_status()
+            df = _parse_wyoming_text(resp.text)
+        except (requests.exceptions.RequestException, ValueError) as exc:
+            if isinstance(exc, ValueError) and "Can't get" not in str(exc):
+                raise
+            # Primary has no data — try the WSGI/BUFR fallback
+            url = _build_wsgi_url(station_id, sounding_dt)
+            resp = requests.get(url, timeout=60)
+            try:
+                resp.raise_for_status()
+                df = _parse_wyoming_text(resp.text)
+            except (requests.exceptions.HTTPError, ValueError):
+                # A server error is not a missing sounding
+                no_sounding = resp.status_code in (200, 400, 404)
+                if not no_sounding or sounding_dt != latest_dt:
+                    raise
+                continue
+        break
 
     if df.empty:
         raise ValueError(
