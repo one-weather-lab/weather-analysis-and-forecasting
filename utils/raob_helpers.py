@@ -4,8 +4,8 @@ Script Name: raob_helpers.py
 Purpose: European radiosonde (RAOB) batch fetch and 500 hPa level extraction.
 
 Author(s): Christos Giannaros, One Weather Lab, University of Ioannina <chris.giannaros@uoi.gr>
-Last updated: 2026-04-15
-Version: 1.2.0
+Last updated: 2026-12-23
+Version: 1.2.1
 License: MIT
 
 Notes:
@@ -230,7 +230,8 @@ def fetch_europe_raob_fields(
         retrospective mode and the sounding closest to
         ``{date_str}T{hour}:00 UTC`` (snapped to the nearest 
         sounding hour, 00 or 12 UTC, crossing dates if necessary).
-        If ``None``, the latest available sounding is fetched per station.
+        If ``None``, the latest available sounding is fetched per station,
+        and only the stations at the newest ``valid`` time are kept.
     hour : int, optional
         Target UTC hour (0-23). Only used when ``date_str`` is also given.
 
@@ -305,6 +306,10 @@ def fetch_europe_raob_fields(
             row = future.result()
             if row is not None:
                 results.append(row)
+
+    if results and not retro_mode:
+        newest = max(row["valid"] for row in results)
+        results = [row for row in results if row["valid"] == newest]
 
     LOG.info("[RAOB] %d / %d stations with available sounding", len(results), n_total)
 
